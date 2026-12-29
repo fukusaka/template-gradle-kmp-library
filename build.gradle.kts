@@ -1,5 +1,9 @@
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import org.jetbrains.kotlin.gradle.targets.js.yarn.YarnPlugin
+import org.jetbrains.kotlin.gradle.targets.js.yarn.YarnRootExtension
+
 plugins {
-    kotlin("multiplatform") version "1.9.10"
+    kotlin("multiplatform") version "2.5.0"
     id("maven-publish")
 }
 
@@ -12,15 +16,14 @@ repositories {
 
 kotlin {
     jvm {
-        compilations.all {
-            kotlinOptions.jvmTarget = "11"
+        compilerOptions {
+            jvmTarget.set(JvmTarget.JVM_11)
         }
-        withJava()
         testRuns["test"].executionTask.configure {
             useJUnitPlatform()
         }
     }
-    js(IR) {
+    js {
         browser {
             commonWebpackConfig {
                 cssSupport {
@@ -31,65 +34,67 @@ kotlin {
     }
     val hostOs = System.getProperty("os.name")
     val isMingwX64 = hostOs.startsWith("Windows")
-    val nativeTarget = when {
-        hostOs == "Mac OS X" -> macosX64("native")
+    when {
+        hostOs == "Mac OS X" -> macosArm64("native")
         hostOs == "Linux" -> linuxX64("native")
         isMingwX64 -> mingwX64("native")
         else -> throw GradleException("Host OS is not supported in Kotlin/Native.")
     }
 
     sourceSets {
-        val commonMain by getting
-        val commonTest by getting {
-            dependencies {
-                implementation(kotlin("test"))
+        commonTest.dependencies {
+            implementation(kotlin("test"))
+        }
+    }
+}
+
+val projectArtifactId = "hello-kmp"
+val validPublications = listOf("jvm", "js", "kotlinMultiplatform")
+
+publishing {
+    publications {
+        withType<MavenPublication> {
+            artifactId = when (name) {
+                "kotlinMultiplatform" -> projectArtifactId
+                else -> "$projectArtifactId-$name"
             }
         }
-        val jvmMain by getting
-        val jvmTest by getting
-        val jsMain by getting
-        val jsTest by getting
-        val nativeMain by getting
-        val nativeTest by getting
+
+        afterEvaluate {
+            matching { it.name !in validPublications }.all {
+                val targetPublication = this
+                tasks.withType<AbstractPublishToMaven>()
+                    .matching { it.publication == targetPublication }
+                    .configureEach { enabled = false }
+            }
+        }
     }
 
-    val projectArtifactId = "hello-kmp"
-    val validPublications = listOf(jvm(), js()).map { it.name } + "kotlinMultiplatform"
+    repositories {
+        val uploadMavenUser = project.findPropertyAsString("uploadMavenUser")
+        val uploadMavenPassword = project.findPropertyAsString("uploadMavenPassword")
 
-    publishing {
-        publications {
-            withType<MavenPublication> {
-                artifactId = when (name) {
-                    "kotlinMultiplatform" -> projectArtifactId
-                    else -> "$projectArtifactId-$name"
-                }
-            }
-
-            afterEvaluate {
-                matching { it.name !in validPublications }.all {
-                    val targetPublication = this
-                    tasks.withType<AbstractPublishToMaven>()
-                        .matching { it.publication == targetPublication }
-                        .configureEach { enabled = false }
+        if (uploadMavenUser != null && uploadMavenPassword != null) {
+            maven {
+                name = "GitHubPackages"
+                url = uri("https://maven.pkg.github.com/fukusaka/template-gradle-kmp-library")
+                credentials {
+                    username = uploadMavenUser
+                    password = uploadMavenPassword
                 }
             }
         }
+    }
+}
 
-        repositories {
-            val uploadMavenUser = project.findPropertyAsString("uploadMavenUser")
-            val uploadMavenPassword = project.findPropertyAsString("uploadMavenPassword")
-
-            if (uploadMavenUser != null && uploadMavenPassword != null) {
-                maven {
-                    name = "GitHubPackages"
-                    url = uri("https://maven.pkg.github.com/fukusaka/template-gradle-kmp-library")
-                    credentials {
-                        username = uploadMavenUser
-                        password = uploadMavenPassword
-                    }
-                }
-            }
-        }
-
+// Override vulnerable transitive npm dependencies of the Kotlin/JS test tooling (mocha, karma-webpack).
+// Remove these once the Kotlin Gradle plugin ships versions that no longer need them.
+plugins.withType<YarnPlugin> {
+    the<YarnRootExtension>().apply {
+        resolution("**/mocha/diff", "8.0.4")
+        resolution("**/mocha/glob", "15.0.19")
+        resolution("**/mocha/minimatch", "11.0.30")
+        resolution("**/mocha/serialize-javascript", "7.1.7")
+        resolution("**/karma-webpack/minimatch", "11.0.30")
     }
 }
